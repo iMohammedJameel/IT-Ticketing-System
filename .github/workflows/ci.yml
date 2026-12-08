@@ -41,7 +41,7 @@ jobs:
       - name: Cache MongoDB Memory Server binaries
         # mongodb-memory-server downloads the real mongod binary at install
         # / first test run. Cache it so CI isn't dominated by that download.
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/mongodb-binaries
           key: ${{ runner.os }}-mongomem-${{ hashFiles('Backend/package-lock.json') }}
