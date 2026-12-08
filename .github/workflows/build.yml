@@ -33,6 +33,7 @@ env:
 permissions:
   contents: read
   packages: write
+  security-events: write
 
 jobs:
   build:
@@ -93,14 +94,13 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
 
-      - name: Trivy image scan (gate on CRITICAL)
-        uses: aquasecurity/trivy-action@0.29.0
+      - name: Trivy image scan (SARIF — HIGH+)
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:${{ steps.meta.outputs.version }}
+          image-ref: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          # Only CRITICAL blocks the pipeline; HIGH lands in the SARIF below.
-          exit-code: 1
+          exit-code: 0
           vuln-type: os,library
           format: sarif
           output: trivy-${{ matrix.app }}.sarif
@@ -111,6 +111,16 @@ jobs:
         with:
           sarif_file: trivy-${{ matrix.app }}.sarif
           category: trivy-image-${{ matrix.app }}
+
+      - name: Trivy image gate (CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+          vuln-type: os,library
+          format: table
 
   # ---------------------------------------------------------------------
   # Optional ECR mirror — activates only when the repo variables exist:

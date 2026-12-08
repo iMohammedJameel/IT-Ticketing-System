@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0 # full history — secrets may live in old commits
 
       - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -81,16 +81,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Trivy filesystem scan
-        uses: aquasecurity/trivy-action@0.29.0
+      - name: Trivy filesystem scan (SARIF — HIGH+)
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          # Hard-fail on CRITICAL only — HIGH findings go to SARIF below so
-          # they are tracked in the Security tab without blocking every PR.
-          exit-code: 1
+          exit-code: 0
           scanners: vuln
           format: sarif
           output: trivy-fs.sarif
@@ -101,3 +99,14 @@ jobs:
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
+
+      - name: Trivy filesystem gate (CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+          scanners: vuln
+          format: table

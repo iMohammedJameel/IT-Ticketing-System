@@ -1,0 +1,14 @@
+title = "Gitleaks config for IT Ticketing Platform"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist verified non-production test, RFC, and CI dummy fixtures"
+regexTarget = "secret"
+regexes = [
+  '''^test_jwt_secret_at_least_32_chars_long$''',
+  '''^ci_(e2e|kind)_jwt_(secret|refresh(_secret)?)_[0-9a-f]+$''',
+  '''^NewStrongPass1$''',
+  '''^GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ$''',
+]
