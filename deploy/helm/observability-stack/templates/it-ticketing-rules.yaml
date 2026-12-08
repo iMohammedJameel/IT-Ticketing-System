@@ -1,0 +1,98 @@
+{{/*
+  App-level PrometheusRule — alerting on THIS application's metrics, not
+  just infra. Paired with the k8s default alerts that ship with
+  kube-prometheus-stack (KubePodCrashLooping, NodeFilesystemAlmostFull, …).
+
+  Philosophy:
+    · alert on USER-VISIBLE symptoms (5xx rate, p95 latency), not causes
+    · page only when customers feel it; warn for leading indicators
+    · every alert maps to a RUNBOOK entry (docs/RUNBOOK.md — the alert's
+      `runbook_url` annotation links straight there)
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}-it-ticketing
+  labels:
+    app.kubernetes.io/name: it-ticketing-rules
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  groups:
+    - name: it-ticketing.api
+      rules:
+        - alert: ITTicketingAPIErrorRateHigh
+          expr: |
+            sum(rate(itds_http_request_duration_seconds_count{status_code=~"5.."}[5m])) by (route)
+              /
+            sum(rate(itds_http_request_duration_seconds_count[5m])) by (route)
+              > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '5xx error rate above 5% on {{ "{{ $labels.route }}" }}'
+            description: 'Route {{ "{{ $labels.route }}" }} is serving {{ "{{ printf \"%.1f\" $value }}" }}% 5xx over 10m.'
+            runbook_url: "https://github.com/iMohammedJameel/IT-Ticketing-System/blob/main/docs/RUNBOOK.md#apifive-xx-rate-high"
+
+        - alert: ITTicketingAPILatencyP95High
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(itds_http_request_duration_seconds_bucket[10m])) by (le, route)
+            ) > 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'p95 latency above 1s on {{ "{{ $labels.route }}" }}'
+            description: 'p95 is {{ "{{ $value }}" }}s over the last 10m — check slow queries in the API logs (request-id correlated).'
+            runbook_url: "https://github.com/iMohammedJameel/IT-Ticketing-System/blob/main/docs/RUNBOOK.md#apip95-latency-high"
+
+        - alert: ITTicketingNoTraffic
+          expr: sum(rate(itds_http_request_duration_seconds_count[15m])) == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No API traffic scraped for 15 minutes"
+            description: "Either the platform is down behind the ingress (users can't reach it) or Prometheus stopped scraping. Check itds_db_up + the ingress, then the ServiceMonitor."
+
+    - name: it-ticketing.dependencies
+      rules:
+        - alert: ITTicketingDBDown
+          expr: itds_db_up == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "MongoDB unreachable from the API (readiness failing)"
+            description: "itds_db_up has been 0 for 5m — pods are up but NOT ready. New requests get 503 from the ingress. This is a Mongo/Atlas/network incident, NOT a restart-pods incident (liveness is TCP-only by design)."
+            runbook_url: "https://github.com/iMohammedJameel/IT-Ticketing-System/blob/main/docs/RUNBOOK.md#db-down-db_up--0"
+
+    - name: it-ticketing.business
+      rules:
+        - alert: ITTicketingSLAMonitorStalled
+          expr: (time() - itds_sla_monitor_last_run_timestamp_seconds) > 7200
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "SLA monitor has not run for over 2h"
+            description: "The hourly SLA monitor looks dead — breaches will no longer be detected or escalated. Check itds_sla_monitor_runs_total and itds_sla_monitor_ticks_skipped_total (a second replica may be winning every lock with a stuck tick)."
+            runbook_url: "https://github.com/iMohammedJameel/IT-Ticketing-System/blob/main/docs/RUNBOOK.md#sla-monitor-stalled"
+
+        - alert: ITTicketingSLABreaching
+          expr: increase(itds_sla_breaches_detected_total[1h]) > 0
+          labels:
+            severity: info
+          annotations:
+            summary: "SLA breaches detected in the last hour"
+            description: "{{ "{{ $value }}" }} ticket(s) breached SLA this hour. Normal business noise at low counts — look at the queue when this fires repeatedly."
+
+        - alert: ITTicketingSLABreachSpike
+          expr: increase(itds_sla_breaches_detected_total[1h]) > 5
+          labels:
+            severity: warning
+          annotations:
+            summary: 'SLA breach spike ({{ "{{ $value }}" }} in 1h)'
+            description: 'More than 5 breaches in an hour usually means the agent queue is understaffed or the SLA policies were tightened — check the agent queue + recent policy changes.'
+            runbook_url: "https://github.com/iMohammedJameel/IT-Ticketing-System/blob/main/docs/RUNBOOK.md#sla-breach-spike"

@@ -1,0 +1,103 @@
+# Security — secret scanning, dependency audit, CodeQL and Trivy filesystem scan.
+#
+# Four independent gates (one failing doesn't hide the others):
+#   gitleaks   — pushed secrets (tokens, keys, .env content)
+#   npm-audit  — known vulnerable dependencies (critical, prod deps)
+#   codeql     — code-level weaknesses (injection, XSS sinks, etc.)
+#   trivy-fs   — lockfile + filesystem CVE scan; SARIF upload surfaces HIGH+
+#                findings in the repo Security tab without hard-failing on them
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1" # weekly, Monday 03:00 UTC — catches new CVEs in old deps
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history — secrets may live in old commits
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  npm-audit:
+    name: Dependency audit (npm)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Backend — audit production dependencies
+        working-directory: Backend
+        run: npm audit --omit=dev --audit-level=critical
+
+      - name: Frontend — audit production dependencies
+        working-directory: frontend/it-help-desk
+        run: npm audit --omit=dev --audit-level=critical
+
+  codeql:
+    name: CodeQL (javascript)
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"
+
+  trivy-fs:
+    name: Filesystem CVE scan (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          # Hard-fail on CRITICAL only — HIGH findings go to SARIF below so
+          # they are tracked in the Security tab without blocking every PR.
+          exit-code: 1
+          scanners: vuln
+          format: sarif
+          output: trivy-fs.sarif
+
+      - name: Upload SARIF to GitHub Security tab
+        if: always() # upload even when the scan failed the gate
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs

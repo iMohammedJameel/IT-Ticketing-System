@@ -1,0 +1,184 @@
+# Default values for it-ticketing.
+#
+# Design decisions worth knowing before you override:
+#
+#  · Liveness probe is a TCP socket check, NOT /api/health. The health
+#    endpoint reports DB connectivity — wiring that into liveness means a
+#    Mongo outage makes Kubernetes restart every perfectly-healthy API pod
+#    (a classic restart storm). DB state belongs to readiness (traffic
+#    control) + alerts (itds_db_up == 0), never to liveness (process
+#    control).
+#  · uploads.storage=pvc keeps attachments on a ReadWriteOnce volume — that
+#    forces replicaCount=1 (an RWO volume can't follow pods across nodes
+#    during a rolling update). Horizontal scaling uses S3 instead — the app
+#    already supports it (storageService.js), and with IRSA there are no
+#    credentials in any manifest.
+#  · The frontend nginx already proxies /api and /socket.io to the backend
+#    (same-origin) — so the ingress fronts the frontend only and the
+#    app keeps its zero-CORS production posture.
+
+global:
+  # Optional registry prefix for all images (e.g. a private mirror).
+  imageRegistry: ""
+  imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+backend:
+  image:
+    repository: ghcr.io/imohammedjameel/it-ticketing-system/it-ticketing-backend
+    tag: "" # empty → Chart.AppVersion; CI overrides with main-<sha> or v<x.y.z>
+    pullPolicy: IfNotPresent
+
+  replicaCount: 2
+
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+  resources:
+    requests:
+      cpu: 150m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  env:
+    nodeEnv: production
+    port: "5000"
+    # CORS is not needed in the same-origin ingress path; set when the API
+    # is consumed from other origins (comma-separated).
+    corsOrigins: ""
+    clientUrl: "" # public URL used in emails — defaults to the ingress host
+    logLevel: "info"
+    # Inbound email → ticket webhook; empty disables the endpoint.
+    inboundEmailSecret: ""
+    # Optional shared-secret for Prometheus scrapes of /metrics (empty = open,
+    # in-cluster only — the ingress never proxies /metrics).
+    metricsBearerToken: ""
+
+  mongodb:
+    # REQUIRED when mongodb.enabled=false — e.g. an Atlas URI:
+    #   mongodb+srv://<user>:<pass>@cluster0.xxxx.mongodb.net/it-ticketing
+    # Prefer existingSecret over putting the URI in values files:
+    #   kubectl create secret generic itds-mongodb --fromliteral=... (see NOTES.txt)
+    uri: ""
+    existingSecret: "" # secret name with key `mongodb-uri`
+    existingSecretKey: mongodb-uri
+
+  jwt:
+    # Reference a secret with keys `jwt-secret` and `jwt-refresh-secret`
+    # (created by Terraform/ExternalSecrets in prod) OR set inline values
+    # for dev clusters only.
+    existingSecret: ""
+    secret: ""
+    refreshSecret: ""
+
+  uploads:
+    # pvc = local volume (single replica only) | s3 = horizontal scaling
+    storage: pvc
+    pvc:
+      storageClass: ""
+      size: 5Gi
+    s3:
+      bucket: ""
+      region: us-east-1
+      # IRSA: the pod's service-account role grants bucket access — no keys.
+      useWorkloadIdentity: false
+      accessKeyId: ""
+      secretAccessKey: ""
+
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+    # IRSA (Terraform output), e.g.:
+    #   eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT:role/itds-uploads-dev
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+
+  networkPolicy:
+    enabled: true
+    # Who may reach the API pod: the frontend pods + the ingress controller.
+    ingressNamespaceMatchLabels:
+      app.kubernetes.io/name: ingress-nginx
+
+frontend:
+  image:
+    repository: ghcr.io/imohammedjameel/it-ticketing-system/it-ticketing-frontend
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  replicaCount: 2
+
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+  service:
+    type: ClusterIP
+    port: 80
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+
+# In-cluster MongoDB — DEV/DEMO ONLY. Single replica, no auth. Production
+# uses Atlas/DocumentDB via backend.mongodb.uri (or existingSecret).
+mongodb:
+  enabled: false
+  image: mongo:7
+  storageClass: ""
+  size: 8Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+ingress:
+  enabled: false
+  className: nginx
+  host: itds.example.com
+  # Extra hosts → additional rules all routing to the frontend service
+  extraHosts: []
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 12m
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  tls:
+    enabled: false
+    secretName: ""
+    # cert-manager issuance instead of a static secret
+    certManagerClusterIssuer: ""
+  alb:
+    # AWS path: ingress.className=alb + these annotations
+    enabled: false
+    scheme: internet-facing
+    target_type: ip
+    certificateArn: ""
+
+# Prometheus Operator ServiceMonitor — enabled when kube-prometheus-stack
+# (see deploy/helm/observability-stack) owns this cluster.
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s

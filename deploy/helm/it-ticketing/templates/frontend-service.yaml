@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+spec:
+  type: {{ .Values.frontend.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.frontend.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "itds.componentSelectorLabels" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}

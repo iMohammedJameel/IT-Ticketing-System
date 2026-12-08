@@ -1,0 +1,129 @@
+{{/*
+  Grafana dashboard — the application's BUSINESS metrics: tickets, SLA
+  engine health, DB + WebSocket state. The panel set exists because the app
+  itself exports these (itds_* metrics) — no black-box view is possible of
+  ticket flow from outside.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard-business
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/name: it-ticketing-dashboards
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    grafana_folder: "IT Ticketing"
+data:
+  it-ticketing-business.json: |
+    {
+      "title": "IT Ticketing — Business & SLA",
+      "uid": "itds-business",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "time": { "from": "now-24h", "to": "now" },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Tickets created (24h)",
+          "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+          "targets": [
+            { "expr": "sum(increase(itds_tickets_created_total[24h]))", "legendFormat": "tickets" }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "SLA breaches (24h)",
+          "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 3 }, { "color": "red", "value": 10 } ] }
+            }
+          },
+          "targets": [
+            { "expr": "sum(increase(itds_sla_breaches_detected_total[24h]))", "legendFormat": "breaches" }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "DB up",
+          "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                { "type": "value", "options": { "1": { "text": "UP", "color": "green" }, "0": { "text": "DOWN", "color": "red" } } }
+              ],
+              "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null } ] }
+            }
+          },
+          "targets": [
+            { "expr": "min(itds_db_up)", "legendFormat": "db" }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "WebSocket connections",
+          "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+          "targets": [
+            { "expr": "sum(itds_websocket_connections)", "legendFormat": "ws" }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "SLA monitor — last run age (s)",
+          "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "yellow", "value": 3700 }, { "color": "red", "value": 7200 } ] }
+            }
+          },
+          "targets": [
+            { "expr": "time() - max(itds_sla_monitor_last_run_timestamp_seconds)", "legendFormat": "age" }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Ticket creation rate (per 5m)",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+          "targets": [
+            { "expr": "sum(rate(itds_tickets_created_total[5m])) * 300", "legendFormat": "tickets / 5m" }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "SLA breaches + soon-warnings (per 5m)",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+          "targets": [
+            { "expr": "sum(rate(itds_sla_breaches_detected_total[5m])) * 300", "legendFormat": "breaches / 5m" },
+            { "expr": "sum(rate(itds_sla_soon_warnings_total[5m])) * 300", "legendFormat": "soon warnings / 5m" }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "SLA monitor ticks — ran vs skipped (replica lock)",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+          "targets": [
+            { "expr": "sum(increase(itds_sla_monitor_runs_total[1h]))", "legendFormat": "ran" },
+            { "expr": "sum(increase(itds_sla_monitor_ticks_skipped_total[1h]))", "legendFormat": "skipped (other replica won lock)" }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Websocket connections over time",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+          "targets": [
+            { "expr": "sum(itds_websocket_connections)", "legendFormat": "connections" }
+          ]
+        }
+      ]
+    }

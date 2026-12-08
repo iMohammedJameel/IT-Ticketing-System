@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+  annotations:
+    checksum/nginx-conf: {{ include (print $.Template.BasePath "/frontend-nginx-configmap.yaml") . | sha256sum }}
+spec:
+  {{- if .Values.frontend.autoscaling.enabled }}
+  replicas: {{ .Values.frontend.autoscaling.minReplicas }}
+  {{- else }}
+  replicas: {{ .Values.frontend.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "itds.componentSelectorLabels" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "itds.componentLabels" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 8 }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        # Official nginx image needs a root master to bind :80 and chown its
+        # cache dirs — runAsNonRoot would crash-loop it. Hardening done at
+        # container level instead (see below). An unprivileged nginx base
+        # image (:8080) is a future hardening step, not needed for the demo.
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: frontend
+          image: {{ include "itds.image" (dict "registry" "" "repository" .Values.frontend.image.repository "tag" .Values.frontend.image.tag "appVersion" .Chart.AppVersion "Values" .Values) }}
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.frontend.service.port }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "SETUID", "SETGID"] # nginx master drops to the unprivileged worker itself
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+          volumeMounts:
+            # /health is a plain 200 — no state. nginx for the SPA is
+            # stateless: static files + proxying, no disk writes needed.
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: frontend.conf
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: {{ include "itds.componentName" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) }}-nginx
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}

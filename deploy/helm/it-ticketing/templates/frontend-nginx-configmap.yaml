@@ -1,0 +1,85 @@
+{{/*
+  nginx config for the frontend container, rendered by the chart so the
+  backend proxy target is the in-cluster SERVICE ({{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}:5000)
+  instead of the docker-compose hostname `backend:5000`.
+
+  Behaviour is otherwise identical to the image's default conf (SPA fallback,
+  API + websocket proxying, asset caching, gzip, security headers, /health).
+  Note: /metrics is deliberately NOT proxied — Prometheus scrapes the
+  backend Service directly; the public edge never sees the metrics path.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) }}-nginx
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+data:
+  frontend.conf: |
+    server {
+        listen 80;
+        server_name _;
+        root /usr/share/nginx/html;
+        index index.html;
+
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+
+        gzip on;
+        gzip_vary on;
+        gzip_min_length 1024;
+        gzip_proxied any;
+        gzip_comp_level 6;
+        gzip_types
+            text/plain
+            text/css
+            text/javascript
+            application/javascript
+            application/json
+            application/xml
+            image/svg+xml
+            font/woff
+            font/woff2;
+
+        location /api/ {
+            proxy_pass http://{{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}:5000;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            client_max_body_size 12m;
+            proxy_read_timeout 60s;
+        }
+
+        location /socket.io/ {
+            proxy_pass http://{{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}:5000;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_read_timeout 86400s;
+            proxy_send_timeout 86400s;
+        }
+
+        location /assets/ {
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+            try_files $uri =404;
+        }
+
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        location = /health {
+            access_log off;
+            return 200 "ok";
+            add_header Content-Type text/plain;
+        }
+    }

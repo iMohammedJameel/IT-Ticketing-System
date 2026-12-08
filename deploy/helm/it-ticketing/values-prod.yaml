@@ -1,0 +1,90 @@
+# Production values — the EKS path provisioned by infra/terraform.
+#
+# Expected wiring (see docs/RUNBOOK.md + infra/terraform/envs/prod):
+#   · images from ECR (Terraform creates the repos; build.yml mirrors to them)
+#   · MongoDB = Atlas URI via the external secret created by Terraform
+#   · uploads = S3 bucket (Terraform) + IRSA role annotation on the SA
+#   · ingress = ALB (Terraform: load-balancer-controller via IRSA)
+#
+# Everything secret-shaped is a SECRET REFERENCE, never a value here.
+fullnameOverride: it-ticketing
+
+global:
+  imageRegistry: "" # set to <acct>.dkr.ecr.<region>.amazonaws.com for the ECR path
+
+backend:
+  image:
+    repository: it-ticketing-backend
+    tag: "" # pinned per release by ArgoCD: e.g. v1.2.0 — never :latest in prod
+    pullPolicy: IfNotPresent
+  replicaCount: 3
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 65
+    targetMemoryUtilizationPercentage: 75
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+  env:
+    nodeEnv: production
+    logLevel: info
+    corsOrigins: "" # same-origin via frontend nginx — empty is correct
+  mongodb:
+    # Terraform creates this secret (SSM parameter → k8s secret sync script)
+    existingSecret: itds-mongodb-prod
+    existingSecretKey: mongodb-uri
+  jwt:
+    existingSecret: itds-jwt-prod
+  uploads:
+    storage: s3 # RWO PVC pins one replica — S3 is the horizontally scalable path
+    s3:
+      bucket: itds-uploads-prod # Terraform output
+      region: us-east-1
+      useWorkloadIdentity: false # see the IRSA note in values.yaml — app needs static keys today
+  serviceAccount:
+    annotations:
+      # Terraform irsa module output (ready for the day the app speaks IRSA)
+      eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT_ID:role/itds-uploads-prod
+  networkPolicy:
+    enabled: true
+    ingressNamespaceMatchLabels:
+      app.kubernetes.io/name: ingress-nginx
+    prometheusNamespaceMatchLabels:
+      app.kubernetes.io/name: prometheus
+
+frontend:
+  image:
+    repository: it-ticketing-frontend
+    tag: ""
+  replicaCount: 2
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+
+mongodb:
+  enabled: false # Atlas — never run the demo in-cluster DB in production
+
+ingress:
+  enabled: true
+  className: alb # AWS Load Balancer Controller (installed by Terraform)
+  host: itds.example.com # Route53 record → ALB (Terraform)
+  alb:
+    enabled: true
+    scheme: internet-facing
+    target_type: ip # pods as targets — no node port hop
+    certificateArn: "" # ACM cert ARN (Terraform output)
+  tls:
+    enabled: false # TLS terminates at the ALB via certificateArn
+
+serviceMonitor:
+  enabled: true # observability-stack chart owns scraping
+  interval: 30s
+  additionalLabels:
+    release: observability-stack

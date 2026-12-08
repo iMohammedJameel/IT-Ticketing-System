@@ -1,0 +1,49 @@
+# Dependency automation — weekly PRs for npm packages, GitHub Actions and
+# base images. Keeps the "159 green tests" claim true six months from now.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: "/Backend"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps-backend)"
+    labels: [dependencies, backend]
+
+  - package-ecosystem: npm
+    directory: "/frontend/it-help-desk"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps-frontend)"
+    labels: [dependencies, frontend]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(ci)"
+    labels: [dependencies, ci]
+
+  - package-ecosystem: docker
+    directory: "/Backend"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(docker-backend)"
+    labels: [dependencies, backend]
+
+  - package-ecosystem: docker
+    directory: "/frontend/it-help-desk"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(docker-frontend)"
+    labels: [dependencies, frontend]

@@ -1,0 +1,89 @@
+# CI — runs on every PR and push to main.
+#
+# Pipeline (backend):      install → lint → 159 unit+integration tests
+#                         (tests boot their own throwaway in-memory MongoDB —
+#                          no services, no secrets, no local setup needed)
+# Pipeline (frontend):     install → lint → production build
+#
+# The MongoDB Memory Server binary cache is keyed on the lockfile so a test
+# run never re-downloads ~70MB of mongod on every commit.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend — lint + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      - name: Cache MongoDB Memory Server binaries
+        # mongodb-memory-server downloads the real mongod binary at install
+        # / first test run. Cache it so CI isn't dominated by that download.
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: ${{ runner.os }}-mongomem-${{ hashFiles('Backend/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-mongomem-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests (unit + integration, in-memory Mongo)
+        run: npm test
+
+  frontend:
+    name: Frontend — lint + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/it-help-desk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/it-help-desk/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Production build
+        run: npm run build
+
+      - name: i18n AR/EN key parity
+        # Fails the build if a translation key exists in one dictionary and
+        # not the other — keeps the bilingual contract honest.
+        run: node scripts/check-i18n-parity.mjs

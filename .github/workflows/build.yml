@@ -1,0 +1,158 @@
+# Build & publish — container images for backend and frontend.
+#
+# Triggers: push to main (rolling tag), tags v* (immutable semver tags).
+# Registry: GHCR by default (works with the built-in GITHUB_TOKEN, zero
+#           repository secrets). An ECR mirror job activates when the repo
+#           variables IMAGE_REGISTRY=ecr + AWS_ECR_ROLE_ARN are set — the
+#           AWS credentials come from GitHub OIDC (no long-lived keys).
+#
+# Tagging contract (consumed by the Helm chart / ArgoCD):
+#   v2.3.1                          → it-ticketing-backend:v2.3.1
+#   main @ a1b2c3d                   → it-ticketing-backend:main-a1b2c3d + :latest
+#
+# After every push: Trivy scans the published image and hard-fails on
+# CRITICAL findings (vulnerabilities that reach the registry die here, not
+# in production).
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  # ghcr.io/<owner>/<repo> — images live under the repo's namespace
+  IMAGE_PREFIX: ${{ github.repository }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    name: Build & push ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: backend
+            context: ./Backend
+            image: it-ticketing-backend
+          - app: frontend
+            context: ./frontend/it-help-desk
+            image: it-ticketing-frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
+          tags: |
+            # v2.3.1 → :v2.3.1 and :2.3 (semver-locked releases)
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            # main → :main-<shortsha> (traceable rolling tag)
+            type=sha,prefix=main-
+            # main HEAD is also :latest
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build & push image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Frontend is compiled inside the image — bake the same-origin API
+          # config the nginx proxy expects (see deploy/nginx/frontend.conf).
+          build-args: |
+            ${{ matrix.app == 'frontend' && 'VITE_API_URL=/api' || '' }}
+            ${{ matrix.app == 'frontend' && 'VITE_WS_URL=' || '' }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+      - name: Trivy image scan (gate on CRITICAL)
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:${{ steps.meta.outputs.version }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          # Only CRITICAL blocks the pipeline; HIGH lands in the SARIF below.
+          exit-code: 1
+          vuln-type: os,library
+          format: sarif
+          output: trivy-${{ matrix.app }}.sarif
+
+      - name: Upload image scan to Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.app }}.sarif
+          category: trivy-image-${{ matrix.app }}
+
+  # ---------------------------------------------------------------------
+  # Optional ECR mirror — activates only when the repo variables exist:
+  #   Settings → Variables:  IMAGE_REGISTRY=ecr
+  #                           AWS_ECR_ROLE_ARN=arn:aws:iam::<acct>:role/<role>
+  # The role must trust GitHub's OIDC provider (token.actions.github.com)
+  # with a condition on this repo — no AWS access keys anywhere in CI.
+  # Terraform (infra/terraform) provisions the ECR repos + this IAM role.
+  # ---------------------------------------------------------------------
+  mirror-to-ecr:
+    name: Mirror images to ECR (optional)
+    runs-on: ubuntu-latest
+    needs: build
+    if: vars.IMAGE_REGISTRY == 'ecr' && vars.AWS_ECR_ROLE_ARN != ''
+    permissions:
+      id-token: write # OIDC federation with AWS
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: backend
+            image: it-ticketing-backend
+          - app: frontend
+            image: it-ticketing-frontend
+    steps:
+      - name: Configure AWS credentials (OIDC, no static keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Pull from GHCR / push to ECR
+        env:
+          SRC: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
+          DST: ${{ vars.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION || 'us-east-1' }}.amazonaws.com/${{ matrix.image }}
+        run: |
+          docker pull "$SRC:latest"
+          docker tag  "$SRC:latest" "$DST:latest"
+          docker tag  "$SRC:latest" "$DST:${GITHUB_SHA::7}"
+          docker push "$DST:latest"
+          docker push "$DST:${GITHUB_SHA::7}"

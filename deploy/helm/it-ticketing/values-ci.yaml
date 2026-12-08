@@ -1,0 +1,56 @@
+# CI values — used by .github/workflows/deploy.yml on the ephemeral kind
+# cluster (images are built locally, tagged :ci, and `kind load`ed).
+#
+# Everything the render-check greps for stays ENABLED here (Deployment,
+# Service, Ingress, HPA, PDB) so the CI proof covers the full chart surface —
+# no controller needs to be running for those objects to exist.
+fullnameOverride: it-ticketing
+
+backend:
+  image:
+    repository: it-ticketing-backend
+    tag: "ci"
+    pullPolicy: IfNotPresent # kind-loaded — never pull
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 3
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  env:
+    nodeEnv: development # development lets `npm run seed` run without SEED_FORCE
+  jwt:
+    secret: ci_kind_jwt_secret_0123456789abcdef
+    refreshSecret: ci_kind_jwt_refresh_fedcba9876543210
+  uploads:
+    storage: pvc
+    pvc:
+      size: 1Gi
+
+frontend:
+  image:
+    repository: it-ticketing-frontend
+    tag: "ci"
+    pullPolicy: IfNotPresent
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 2
+  replicaCount: 1
+
+mongodb:
+  enabled: true
+  size: 1Gi
+
+ingress:
+  enabled: true
+  className: nginx
+  host: itds.127.0.0.1.nip.io
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 12m

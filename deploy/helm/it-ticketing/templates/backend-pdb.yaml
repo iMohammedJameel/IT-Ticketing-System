@@ -1,0 +1,17 @@
+{{- if .Values.backend.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+spec:
+  {{- if .Values.backend.podDisruptionBudget.minAvailable }}
+  minAvailable: {{ .Values.backend.podDisruptionBudget.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ .Values.backend.podDisruptionBudget.maxUnavailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "itds.componentSelectorLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 6 }}
+{{- end }}

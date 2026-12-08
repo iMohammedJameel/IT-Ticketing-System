@@ -1,0 +1,98 @@
+{{- if .Values.mongodb.enabled }}
+{{/*
+  In-cluster MongoDB — DEV / CI / DEMO ONLY.
+  Single replica, no auth: fine for a kind cluster and the seeded demo
+  dataset; NOT a production database. Production points backend.mongodb.uri
+  at Atlas/DocumentDB (or an existingSecret) and leaves this disabled.
+  A StatefulSet with replication = out of scope on purpose; that problem
+  is solved by a managed database, not by a chart.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: mongodb
+  selector:
+    {{- include "itds.componentSelectorLabels" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) }}-data
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.mongodb.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.mongodb.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "itds.componentSelectorLabels" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "itds.componentLabels" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: false # mongo:7 official image requires root init, drops itself to mongodb user
+        fsGroup: 999 # the mongodb gid in the image — makes the PVC writable
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mongodb
+          image: {{ .Values.mongodb.image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: mongodb
+              containerPort: 27017
+          securityContext:
+            allowPrivilegeEscalation: false
+          command:
+            - mongod
+            - --bind_ip_all
+            - --nojournal # acceptable for throwaway dev data
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            {{- toYaml .Values.mongodb.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "itds.componentName" (dict "component" "mongodb" "Values" .Values "Chart" .Chart "Release" .Release) }}-data
+{{- end }}

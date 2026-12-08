@@ -1,0 +1,49 @@
+# GitOps — ArgoCD Application for the it-ticketing Helm chart.
+#
+# The repo IS the deployment source of truth: CI builds/pushes images, but
+# the only thing that touches the cluster is ArgoCD reconciling this app
+# (immutability + audit trail + one-click rollback in ArgoCD UI).
+#
+# Install once into the cluster that runs ArgoCD:
+#   kubectl apply -f deploy/gitops/argocd-app.yaml
+#
+# Rollback = `git revert` + sync, or the ArgoCD UI history — never manual
+# kubectl/helm against prod (see docs/RUNBOOK.md "Rollback").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: it-ticketing
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/iMohammedJameel/IT-Ticketing-System.git
+    targetRevision: main
+    path: deploy/helm/it-ticketing
+    helm:
+      valueFiles:
+        - values-prod.yaml
+      # Pin the image tag per release instead of editing values.yaml:
+      # ArgoCD re-syncs and upgrades when the tag changes.
+      parameters:
+        - name: backend.image.tag
+          value: v1.0.0
+        - name: frontend.image.tag
+          value: v1.0.0
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: itds
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true # any manual drift is reverted — GitOps as intended
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 20s
+        factor: 2
+        maxDuration: 2m

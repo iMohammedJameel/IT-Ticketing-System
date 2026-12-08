@@ -1,0 +1,143 @@
+# Deploy verification — spins up an ephemeral kind (Kubernetes-in-Docker)
+# cluster in CI and installs the Helm chart end-to-end:
+#
+#   build images → load into kind → helm lint/template → helm install →
+#   wait for rollouts → seed demo data → API smoke tests (health, auth,
+#   tickets, /metrics) → frontend smoke.
+#
+# This proves the chart deploys and serves traffic on every release — the
+# same chart that Terraform + ArgoCD drive in AWS (see infra/terraform and
+# deploy/gitops). Production deploys are GitOps: this workflow does NOT
+# kubectl-apply anywhere real. For the EKS path see docs/RUNBOOK.md.
+#
+# Trigger: tag push (v*) or manual — cheap enough to run per release, deep
+# enough to catch a broken probe/manifest before it reaches the cluster.
+name: Deploy (kind verification)
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-verify
+  cancel-in-progress: true
+
+env:
+  APP_NAME: it-ticketing
+  BACKEND_IMAGE: it-ticketing-backend:ci
+  FRONTEND_IMAGE: it-ticketing-frontend:ci
+  # Test-only secrets — satisfy the fail-fast env guard (32+ chars, distinct)
+  CI_JWT_SECRET: ci_kind_jwt_secret_0123456789abcdef
+  CI_JWT_REFRESH: ci_kind_jwt_refresh_fedcba9876543210
+
+jobs:
+  kind-deploy:
+    name: kind cluster → helm install → smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: itds-ci
+          # pin kubectl to a stable minor matching the kind node image
+          kubectl_version: v1.31.0
+
+      - name: Build backend image
+        run: docker build -t ${{ env.BACKEND_IMAGE }} ./Backend
+
+      - name: Build frontend image (same-origin API config)
+        run: >-
+          docker build
+          --build-arg VITE_API_URL=/api
+          --build-arg VITE_WS_URL=
+          -t ${{ env.FRONTEND_IMAGE }} ./frontend/it-help-desk
+
+      - name: Load images into kind
+        run: |
+          kind load docker-image ${{ env.BACKEND_IMAGE }} --name itds-ci
+          kind load docker-image ${{ env.FRONTEND_IMAGE }} --name itds-ci
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.2
+
+      - name: helm lint
+        run: helm lint deploy/helm/it-ticketing --values deploy/helm/it-ticketing/values-ci.yaml
+
+      - name: helm template (render check)
+        run: |
+          helm template ${{ env.APP_NAME }} deploy/helm/it-ticketing \
+            --values deploy/helm/it-ticketing/values-ci.yaml > rendered.yaml
+          # Rendered output must contain the core objects
+          for obj in Deployment ConfigMap Service Ingress HorizontalPodAutoscaler PodDisruptionBudget; do
+            grep -q "kind: $obj" rendered.yaml || { echo "::error::missing $obj in rendered chart"; exit 1; }
+          done
+
+      - name: helm install (kind)
+        run: |
+          helm upgrade --install ${{ env.APP_NAME }} deploy/helm/it-ticketing \
+            --values deploy/helm/it-ticketing/values-ci.yaml \
+            --namespace itds --create-namespace \
+            --wait --timeout 5m
+
+      - name: Wait for rollouts
+        run: |
+          kubectl -n itds rollout status deploy/${{ env.APP_NAME }}-backend  --timeout=180s
+          kubectl -n itds rollout status deploy/${{ env.APP_NAME }}-frontend --timeout=180s
+
+      - name: Seed demo data (idempotent)
+        run: kubectl -n itds exec deploy/${{ env.APP_NAME }}-backend -- npm run seed
+
+      - name: API smoke tests
+        run: |
+          set -euo pipefail
+          SVC_BACKEND=${{ env.APP_NAME }}-backend
+          SVC_FRONTEND=${{ env.APP_NAME }}-frontend
+
+          kubectl -n itds port-forward svc/$SVC_BACKEND 5000:5000 &
+          PF1=$!
+          kubectl -n itds port-forward svc/$SVC_FRONTEND 8080:80 &
+          PF2=$!
+          trap 'kill $PF1 $PF2 2>/dev/null || true' EXIT
+          sleep 5
+
+          echo "::group::GET /api/health"
+          curl -fsS http://localhost:5000/api/health | grep -o '"status":"ok"'
+          echo "::endgroup::"
+
+          echo "::group::GET /metrics (Prometheus exposition)"
+          curl -fsS http://localhost:5000/metrics | grep -m1 '^itds_http_request_duration_seconds'
+          echo "::endgroup::"
+
+          echo "::group::POST /api/auth/login (admin)"
+          TOKEN=$(curl -fsS -X POST http://localhost:5000/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"admin@jameel-it.com","password":"password123"}' \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).data.accessToken))')
+          test -n "$TOKEN" && echo "login OK, token acquired"
+          echo "::endgroup::"
+
+          echo "::group::GET /api/tickets (authorized list)"
+          curl -fsS http://localhost:5000/api/tickets -H "Authorization: Bearer $TOKEN" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log("tickets page OK, total:", j.data.pagination.total)})'
+          echo "::endgroup::"
+
+          echo "::group::GET / (frontend SPA)"
+          curl -fsS http://localhost:8080/ | grep -qm1 '<html' && echo "frontend serving"
+          echo "::endgroup::"
+
+      - name: Dump cluster state (on failure)
+        if: failure()
+        run: |
+          kubectl -n itds get pods -o wide || true
+          kubectl -n itds describe pods || true
+          kubectl -n itds logs deploy/${{ env.APP_NAME }}-backend --tail=80 || true
+
+      - name: Destroy kind cluster
+        if: always()
+        run: kind delete cluster --name itds-ci

@@ -1,0 +1,9 @@
+dependencies:
+- name: kube-prometheus-stack
+  repository: https://prometheus-community.github.io/helm-charts
+  version: 65.1.1
+- name: loki-stack
+  repository: https://grafana.github.io/helm-charts
+  version: 2.10.1
+digest: sha256:6f9f9b2a17271658a2dd9a440c3cbbfde85970c25e5bcf1823e234b7e8b6da3a
+generated: "2026-12-06T19:10:11.501408036Z"

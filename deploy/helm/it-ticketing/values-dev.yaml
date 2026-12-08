@@ -1,0 +1,49 @@
+# Local dev values — kind/minikube with an nginx ingress controller.
+# Usage:
+#   helm upgrade --install it-ticketing deploy/helm/it-ticketing \
+#     -f deploy/helm/it-ticketing/values-dev.yaml -n itds --create-namespace
+fullnameOverride: it-ticketing
+
+backend:
+  image:
+    # Match the tags produced by `make docker-build` or the CI :latest
+    tag: latest
+  autoscaling:
+    # metrics-server is often absent locally — one replica is enough
+    enabled: false
+  replicaCount: 1
+  env:
+    nodeEnv: development # lets `npm run seed` run without SEED_FORCE
+  jwt:
+    # DEV ONLY — create real secrets for anything shared:
+    #   openssl rand -hex 32
+    secret: dev_kind_jwt_secret_0123456789abcdef
+    refreshSecret: dev_kind_jwt_refresh_fedcba9876543210
+  uploads:
+    storage: pvc
+  networkPolicy:
+    # local clusters often label their namespaces differently — keep simple
+    enabled: false
+
+frontend:
+  image:
+    tag: latest
+  autoscaling:
+    enabled: false
+  replicaCount: 1
+
+mongodb:
+  enabled: true
+  size: 4Gi
+
+ingress:
+  enabled: true
+  className: nginx
+  # nip.io = wildcard DNS to localhost — works against kind's mapped port
+  host: itds.127.0.0.1.nip.io
+  tls:
+    enabled: false
+
+serviceMonitor:
+  # enable after installing the observability-stack chart locally
+  enabled: false

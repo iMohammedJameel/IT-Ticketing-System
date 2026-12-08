@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+data:
+  NODE_ENV: {{ .Values.backend.env.nodeEnv | quote }}
+  PORT: {{ .Values.backend.env.port | quote }}
+  LOG_LEVEL: {{ .Values.backend.env.logLevel | quote }}
+  {{- with .Values.backend.env.corsOrigins }}
+  CORS_ORIGINS: {{ . | quote }}
+  {{- end }}
+  CLIENT_URL: {{ include "itds.clientUrl" . | quote }}
+  {{- if eq .Values.backend.uploads.storage "s3" }}
+  S3_ENABLED: "true"
+  S3_BUCKET: {{ .Values.backend.uploads.s3.bucket | quote }}
+  S3_REGION: {{ .Values.backend.uploads.s3.region | quote }}
+  {{- end }}

@@ -1,0 +1,22 @@
+{{- if eq .Values.backend.uploads.storage "pvc" }}
+{{/*
+  Uploads PVC — ReadWriteOnce by nature of a single-node-attach block volume.
+  That's exactly why PVC mode is dev/demo-only: an RWO volume pins the
+  single replica to one node. S3 mode removes the volume and unlocks the HPA.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}-uploads
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.backend.uploads.pvc.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backend.uploads.pvc.size }}
+{{- end }}

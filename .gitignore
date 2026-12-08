@@ -1,0 +1,35 @@
+# ── Dependencies ──────────────────────────────
+node_modules/
+
+# ── Environment (NEVER commit secrets) ────────
+.env
+.env.*
+!.env.example
+
+# ── Build output ──────────────────────────────
+dist/
+dist-ssr/
+build/
+
+# ── Runtime data ──────────────────────────────
+Backend/uploads/*
+!Backend/uploads/.gitkeep
+logs/
+*.log
+
+# ── Helm vendored chart deps (Chart.lock pins versions;
+#    rebuild with `make obs-install` / helm dependency update) ──
+deploy/helm/**/charts/
+
+# ── Coverage & test artifacts ─────────────────
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# ── OS / editor noise ─────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

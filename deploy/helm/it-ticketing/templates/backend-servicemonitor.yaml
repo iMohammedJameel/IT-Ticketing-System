@@ -1,0 +1,26 @@
+{{- if .Values.serviceMonitor.enabled }}
+{{/*
+  Prometheus Operator ServiceMonitor — installed when kube-prometheus-stack
+  (deploy/helm/observability-stack) owns the cluster's scraping. The metrics
+  path (/metrics) and the app's metric names live in
+  Backend/services/metricsService.js.
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+    {{- with .Values.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "itds.componentSelectorLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+{{- end }}

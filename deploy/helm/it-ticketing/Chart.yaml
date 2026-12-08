@@ -1,0 +1,19 @@
+# Helm chart — Jameel IT Help Desk & Ticketing Platform
+# Deploys backend (Express API) + frontend (nginx SPA) + optional in-cluster
+# MongoDB for dev/demo. Production points at an external Mongo (Atlas).
+apiVersion: v2
+name: it-ticketing
+description: Bilingual (AR/EN) IT help desk & ticketing platform — API, SPA and optional in-cluster MongoDB
+type: application
+version: 1.0.0
+# appVersion tracks the application release the default image values expect
+appVersion: "1.0.0"
+kubeVersion: ">=1.27.0"
+home: https://github.com/iMohammedJameel/IT-Ticketing-System
+icon: https://raw.githubusercontent.com/iMohammedJameel/IT-Ticketing-System/main/frontend/it-help-desk/public/favicon.svg
+keywords:
+  - helpdesk
+  - ticketing
+  - itsm
+maintainers:
+  - name: platform-team

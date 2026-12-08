@@ -1,0 +1,67 @@
+{{/*
+  NOTES — printed by `helm install` at the end.
+*/}}
+{{- $backend := include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) -}}
+{{- $frontend := include "itds.componentName" (dict "component" "frontend" "Values" .Values "Chart" .Chart "Release" .Release) -}}
+1. Release "{{ .Release.Name }}" — it-ticketing {{ .Chart.Version }} deployed in namespace {{ .Release.Namespace }}.
+
+{{- if .Values.mongodb.enabled }}
+2. In-cluster MongoDB is ENABLED (dev/CI mode). Production should set
+   backend.mongodb.uri (or existingSecret) to an Atlas/DocumentDB endpoint
+   and set mongodb.enabled=false.
+{{- else }}
+2. In-cluster MongoDB is disabled — the backend is using the configured
+   external MongoDB URI (check backend.mongodb.existingSecret / uri).
+{{- end }}
+
+JWT SECRETS
+   The API refuses to boot with empty JWT secrets (fail-fast env validation).
+{{- if or .Values.backend.jwt.secret .Values.backend.jwt.existingSecret }}
+   ✓ configured —
+{{- if .Values.backend.jwt.existingSecret }}
+   using external secret {{ .Values.backend.jwt.existingSecret }}.
+{{- else }}
+   inline values (dev mode — move to a secret for anything real).
+{{- end }}
+{{- else }}
+   ⚠ NOT configured — generate real ones and upgrade:
+
+     JWT_SECRET:     openssl rand -hex 32
+     JWT_REFRESH_SECRET: openssl rand -hex 32
+
+     helm upgrade {{ .Release.Name }} . \
+       --set backend.jwt.secret=$(openssl rand -hex 32) \
+       --set backend.jwt.refreshSecret=$(openssl rand -hex 32) \
+       ...your other values...
+{{- end }}
+
+FIRST-RUN SEED (demo users, tickets, KB — idempotent):
+
+    kubectl -n {{ .Release.Namespace }} exec deploy/{{ $backend }} -- npm run seed
+
+   Demo logins: admin@jameel-it.com / password123 · agent.laila@example.com / Demo@1234 · omar.khaled@example.com / Demo@1234
+   (CHANGE these before any real exposure — see Backend/seedUsers.js)
+
+{{- if .Values.ingress.enabled }}
+ACCESS
+   Ingress host: {{ .Values.ingress.host }} (class {{ .Values.ingress.className }})
+{{- else }}
+ACCESS (no ingress — port-forward)
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $frontend }} 8080:{{ .Values.frontend.service.port }}
+   then open http://localhost:8080
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $backend }} 5000:5000   # direct API access
+{{- end }}
+
+METRICS (Prometheus)
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $backend }} 9090:5000
+   curl http://localhost:9090/metrics | head
+{{- if .Values.serviceMonitor.enabled }}
+   ServiceMonitor "{{ $backend }}" is registered — scrape every {{ .Values.serviceMonitor.interval }}.
+{{- else }}
+   ServiceMonitor disabled — enable serviceMonitor.enabled when the
+   observability-stack chart (deploy/helm/observability-stack) is installed.
+{{- end }}
+
+CHECK
+   kubectl -n {{ .Release.Namespace }} get pods -o wide
+   kubectl -n {{ .Release.Namespace }} logs deploy/{{ $backend }} --tail=50

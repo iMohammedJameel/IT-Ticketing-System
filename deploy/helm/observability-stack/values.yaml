@@ -1,0 +1,89 @@
+# Observability stack values.
+#
+# The stack is deliberately opinionated about the app's metrics:
+#   · itds_http_request_duration_seconds (histogram, labels route/method/status_code)
+#   · itds_tickets_created_total / itds_sla_breaches_detected_total / itds_sla_soon_warnings_total
+#   · itds_sla_monitor_last_run_timestamp_seconds / itds_sla_monitor_runs_total / _ticks_skipped_total
+#   · itds_db_up / itds_websocket_connections / itds_process_* (node runtime)
+# (See Backend/services/metricsService.js — the /metrics endpoint.)
+
+# ---------------------------------------------------------------------------
+# Prometheus + Alertmanager + Grafana + node-exporter + kube-state-metrics
+# ---------------------------------------------------------------------------
+monitoring:
+  prometheus:
+    prometheusSpec:
+      retention: 7d
+      scrapeInterval: 30s
+      evaluationInterval: 30s
+      resources:
+        requests:
+          cpu: 200m
+          memory: 512Mi
+        limits:
+          memory: 1Gi
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            accessModes: ["ReadWriteOnce"]
+            resources:
+              requests:
+                storage: 20Gi
+      # The it-ticketing chart registers its ServiceMonitor when
+      # serviceMonitor.enabled=true — discovery is automatic from here.
+      serviceMonitorSelectorNilUsesHelmValues: false
+      serviceMonitorSelector: {}
+      serviceMonitorNamespaceSelector: {}
+
+  alertmanager:
+    enabled: true
+    alertmanagerSpec:
+      retention: 120h
+    config:
+      route:
+        group_by: ["alertname", "namespace"]
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 4h
+        receiver: "warnings"
+      receivers:
+        - name: "warnings"
+          # Wire a real receiver: Slack/Discord/PagerDuty webhook via a
+          # Secret (never in values files):
+          #   kubectl create secret generic alertmanager-webhook \
+          #     --from-literal=URL=https://hooks.slack.com/services/...
+          # then point alertmanager.config's route at it.
+        - name: "null"
+
+  grafana:
+    adminPassword: admin # CHANGE — or set admin.existingSecret
+    defaultDashboardsEnabled: true # k8s cluster dashboards out of the box
+    sidecar:
+      dashboards:
+        enabled: true # discovers ConfigMaps labeled grafana_dashboard: "1"
+        labelValue: "1"
+        label: grafana_dashboard
+      datasources:
+        enabled: true
+    persistence:
+      enabled: true
+      size: 5Gi
+    service:
+      type: ClusterIP
+
+# ---------------------------------------------------------------------------
+# Loki + Promtail — logs from every pod, queryable in the same Grafana
+# (the app already emits structured logs with request IDs — Loki labels by
+# pod/namespace; the request-id correlation lands in log lines, not labels)
+# ---------------------------------------------------------------------------
+logs:
+  loki:
+    enabled: true
+    persistence:
+      enabled: true
+      size: 10Gi
+    resources:
+      limits:
+        memory: 1Gi
+  promtail:
+    enabled: true

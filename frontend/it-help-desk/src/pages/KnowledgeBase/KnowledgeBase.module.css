@@ -1,0 +1,172 @@
+/*! Jameel IT — Help Desk & Ticketing Platform · © 2026 Mohammed Jameel
+ * https://imohammedjameel.github.io/ · MIT License · Signature: JMLIT-4FC9A6FEFD
+ * Attribution notice — keep intact when copying/modifying (see LICENSE + NOTICE) */
+.tabBar {
+  background: var(--bg-card);
+  border-radius: var(--radius);
+  padding: 1rem 1.5rem;
+  margin-bottom: 1.5rem;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tabBar span { color: var(--text-dark); font-weight: 700; font-size: 1.05rem; }
+.tabBar i { color: var(--primary); }
+
+[data-theme="dark"] .tabBar span,
+[data-theme="dark"] .tabBar i {
+  color: #ffffff !important;
+}
+
+.subTitle {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+/* KB search input — 280px cap on wide screens, grows to fill on phones
+   (QA-deep: the inline maxWidth + double 1.5rem gaps stacked ~3rem of dead
+   space between the header card and the search row on 390px). */
+.searchInput {
+  max-width: 280px;
+}
+
+@media (max-width: 767px) {
+  .tabBar { margin-bottom: 1rem; padding: 0.85rem 1rem; }
+  .searchInput { max-width: none; flex: 1 1 100%; min-width: 0; }
+}
+
+.contentCard {
+  background: var(--bg-card);
+  border-radius: var(--radius);
+  padding: 2.5rem 2rem;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.articleCard {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1.25rem;
+  transition: all 0.2s ease;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative; /* stretched-link anchor — whole card is clickable */
+}
+
+.articleCard:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  border-color: var(--primary);
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.draftBadge {
+  display: inline-block;
+  padding: 3px 10px;
+  background: rgba(255, 193, 7, 0.15);
+  color: #b45309;
+  border: 1px solid rgba(255, 193, 7, 0.4);
+  border-radius: 12px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* Admin per-card actions — must sit ABOVE the stretched-link overlay */
+.cardActions {
+  position: relative;
+  z-index: 2;
+  margin-inline-start: auto;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.cardActions .btn {
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  /* QA-deep (WCAG 2.5.8): ~26px was under the 24px comfortable-touch bar
+     for the primary destructive control on the card. */
+  min-height: 2rem;
+  min-width: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cardLink {
+  text-decoration: none;
+  color: inherit;
+}
+
+.cardLink:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.categoryBadge {
+  display: inline-block;
+  padding: 3px 10px;
+  background: var(--bg-input);
+  color: var(--text-dark);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 0.75rem;
+  text-transform: capitalize;
+  font-weight: 500;
+  margin-bottom: 10px;
+  align-self: flex-start;
+}
+
+.articleTitle {
+  color: var(--text-dark);
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.articleExcerpt {
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  margin-bottom: 14px;
+  /* QA-deep: clamp every card to the same 3-line excerpt so the grid rows
+     stay equal-height regardless of author excerpt length (long excerpts
+     previously stretched their cards taller than neighbours). */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: calc(0.88rem * 1.5 * 3);
+}
+
+.articleMeta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  /* QA-deep: anchor meta at the card bottom so equal-height cards (clamped
+     excerpts) don't leave the footer floating mid-card on short articles. */
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: auto;
+}

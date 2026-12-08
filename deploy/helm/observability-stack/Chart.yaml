@@ -1,0 +1,30 @@
+# Observability stack — one umbrella chart for the whole monitoring plane.
+#
+#   prometheus-community/kube-prometheus-stack → Prometheus + Alertmanager + Grafana
+#   grafana/loki-stack                        → Loki + Promtail (log aggregation)
+#
+# What this chart ADDS on top of the vanilla defaults:
+#   · 2 Grafana dashboards as ConfigMaps (API + business/SLA)
+#   · a PrometheusRule with app-specific alerts (5xx rate, p95, DB down,
+#     SLA monitor liveness — see alerts/ for the source)
+#   · wiring so the app's ServiceMonitor (it-ticketing chart,
+#     serviceMonitor.enabled=true) is scraped automatically
+#
+# Pull the dependencies first:  helm dependency update .
+apiVersion: v2
+name: observability-stack
+description: Prometheus + Alertmanager + Grafana + Loki/Promtail for the it-ticketing platform (app metrics via the it-ticketing chart's ServiceMonitor)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.27.0"
+
+dependencies:
+  - name: kube-prometheus-stack
+    version: "65.1.1"
+    repository: https://prometheus-community.github.io/helm-charts
+    alias: monitoring
+  - name: loki-stack
+    version: "2.10.1"
+    repository: https://grafana.github.io/helm-charts
+    alias: logs

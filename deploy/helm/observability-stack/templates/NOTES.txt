@@ -1,0 +1,36 @@
+Observability stack "{{ .Chart.Name }}" installed in namespace {{ .Release.Namespace }}.
+
+It contains:
+  · Prometheus (+ node-exporter + kube-state-metrics) — scrapes every 30s
+  · Alertmanager — app alerts from the it-ticketing-rules PrometheusRule
+  · Grafana — k8s default dashboards + "IT Ticketing" folder (2 app dashboards)
+  · Loki + Promtail — log aggregation
+
+GRAFANA
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-grafana 3000:80
+  → login admin / (values: monitoring.grafana.adminPassword — CHANGE for anything real)
+  → folder "IT Ticketing": "API (RED)" + "Business & SLA"
+
+  The app's metrics appear only after the it-ticketing chart runs with
+  serviceMonitor.enabled=true — the ServiceMonitor is discovered here.
+
+PROMETHEUS / ALERTMANAGER
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-kube-prometheus-prometheus 9090:9090
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-kube-prometheus-alertmanager 9093:9093
+
+  App alerts (see the PrometheusRule rendered by this chart):
+    ITTicketingAPIErrorRateHigh / ITTicketingAPILatencyP95High / ITTicketingNoTraffic
+    ITTicketingDBDown (critical) / ITTicketingSLAMonitorStalled
+    ITTicketingSLABreaching (info) / ITTicketingSLABreachSpike
+  Every alert links to docs/RUNBOOK.md at the matching section.
+
+WIRE ALERTMANAGER TO A REAL RECEIVER
+  monitoring.alertmanager.config in values.yaml — put the webhook URL in a
+  Secret, not values (see the comment there).
+
+DEPENDENCIES note
+  helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+  helm repo add grafana https://grafana.github.io/helm-charts
+  helm dependency update .
+  (`make obs-install` does the repo add + update for you.)
+  Pin both chart versions in Chart.yaml for reproducibility.

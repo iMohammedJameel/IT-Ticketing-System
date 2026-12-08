@@ -1,0 +1,232 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+  labels:
+    {{- include "itds.componentLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 4 }}
+  annotations:
+    # Rolling restart on config/secret changes — no manual `kubectl rollout
+    # restart` needed when a JWT secret rotates.
+    checksum/config: {{ include (print $.Template.BasePath "/backend-configmap.yaml") . | sha256sum }}
+    checksum/secret: {{ include (print $.Template.BasePath "/backend-secret.yaml") . | sha256sum }}
+spec:
+  {{- if .Values.backend.autoscaling.enabled }}
+  replicas: {{ .Values.backend.autoscaling.minReplicas }}
+  {{- else }}
+  replicas: {{ .Values.backend.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    # Zero-downtime rolling updates: surge 1, never drop a pod below spec.
+    # Safe because the app shuts down gracefully (SIGTERM → close socket.io →
+    # drain HTTP → close Mongo) AND because readiness gates the endpoints.
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "itds.componentSelectorLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "itds.componentLabels" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "itds.serviceAccountName" . }}
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        # The image runs as the non-root `node` user (1000) — enforce it.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: backend
+          image: {{ include "itds.image" (dict "registry" "" "repository" .Values.backend.image.repository "tag" .Values.backend.image.tag "appVersion" .Chart.AppVersion "Values" .Values) }}
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.backend.env.port | int }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # -----------------------------------------------------------------
+          # Probes — deliberately THREE different checks:
+          #   startup    → /api/health (gives slow cold starts up to ~90s to
+          #               connect Mongo before liveness can judge)
+          #   readiness  → /api/health (DB-AWARE: a Mongo outage pulls the pod
+          #               from Service endpoints; traffic stops, alerts fire —
+          #               itds_db_up==0 — but the process keeps running)
+          #   liveness   → TCP socket ONLY (process heartbeat). If this were
+          #               /api/health, a Mongo outage would restart every API
+          #               pod every period — a restart storm that fixes nothing
+          #               and loses in-flight state. DB health is a readiness
+          #               + alerting concern, never a restart trigger.
+          # -----------------------------------------------------------------
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 30 # ~90s budget for cold start + Mongo connect
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          env:
+            - name: NODE_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: NODE_ENV
+            - name: PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: PORT
+            - name: LOG_LEVEL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: LOG_LEVEL
+            - name: CLIENT_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: CLIENT_URL
+            {{- if .Values.backend.env.corsOrigins }}
+            - name: CORS_ORIGINS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: CORS_ORIGINS
+            {{- end }}
+            # --- Secrets: external secret when provided, chart secret otherwise ---
+            - name: DB_URL
+              {{- if .Values.backend.mongodb.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.mongodb.existingSecret }}
+                  key: {{ .Values.backend.mongodb.existingSecretKey }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: mongodb-uri
+              {{- end }}
+            - name: JWT_SECRET
+              {{- if .Values.backend.jwt.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.jwt.existingSecret }}
+                  key: jwt-secret
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: jwt-secret
+              {{- end }}
+            - name: JWT_REFRESH_SECRET
+              {{- if .Values.backend.jwt.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.jwt.existingSecret }}
+                  key: jwt-refresh-secret
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: jwt-refresh-secret
+              {{- end }}
+            - name: INBOUND_EMAIL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: inbound-email-secret
+            {{- if .Values.backend.env.metricsBearerToken }}
+            - name: METRICS_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: metrics-bearer-token
+            {{- end }}
+            {{- if eq .Values.backend.uploads.storage "s3" }}
+            - name: S3_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: S3_ENABLED
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: S3_BUCKET
+            - name: S3_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: S3_REGION
+            {{- if .Values.backend.uploads.s3.useWorkloadIdentity }}
+              {{/*
+                NOTE — honest limitation, documented also in values.yaml and
+                docs/RUNBOOK.md: the app's zero-dependency SigV4 S3 client
+                signs with STATIC env credentials; it does not perform the
+                AssumeRoleWithWebIdentity exchange that IRSA credentials
+                require (that's SDK behavior). The service-account annotation
+                and the Terraform IRSA role are provisioned and ready; until
+                the app speaks IRSA, S3 auth uses the static keys below.
+                Kubelet-bound credential rotation = future enhancement.
+              */}}
+            {{- else }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: s3-access-key-id
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}
+                  key: s3-secret-access-key
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if eq .Values.backend.uploads.storage "pvc" }}
+            - name: uploads
+              mountPath: /app/uploads
+            {{- end }}
+          # Give the endpoints a beat to drop the pod before SIGTERM lands —
+          # completes the zero-downtime story (readiness stops routing first).
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if eq .Values.backend.uploads.storage "pvc" }}
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: {{ include "itds.componentName" (dict "component" "backend" "Values" .Values "Chart" .Chart "Release" .Release) }}-uploads
+        {{- end }}

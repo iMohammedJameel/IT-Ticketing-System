@@ -1,0 +1,95 @@
+# E2E — full-stack Playwright suite against a real MongoDB service container.
+#
+# Flow (mirrors the local `npm run test:e2e:full` runner):
+#   1. mongo:7 service container (the only external dependency)
+#   2. seeds demo data + boots the Express API on :5000 (runner does both)
+#   3. Playwright builds the SPA and previews it on :4173, then drives the
+#      bilingual UI flows (auth, login page, sidebar, responsive sweeps at
+#      375/768/1280/1440, RTL⇄LTR, tickets, KB, RBAC redirects, dark mode…)
+#
+# Requires no repo secrets — everything runs on the standard GITHUB_TOKEN-free
+# path. The Playwright HTML report is uploaded on failure.
+name: E2E
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Shared by every child process (seed scripts, node app.js, Playwright) —
+  # dotenv does NOT override pre-set process.env, so these win over .env.
+  DB_URL: mongodb://localhost:27017/it-ticketing-e2e
+  NODE_ENV: development
+  # Test-only JWT secrets (32+ chars, and different from each other so the
+  # production placeholder/weak-secret guard stays satisfiable).
+  JWT_SECRET: ci_e2e_jwt_secret_0123456789abcdef
+  JWT_REFRESH_SECRET: ci_e2e_jwt_refresh_secret_fedcba9876543210
+  AUTH_RATE_LIMIT_MAX: "1000"
+  # Global API budget — the expanded suite sweeps every page at 4 viewports
+  # (plus notification polling per context); the default 500/15min can be
+  # exhausted mid-run, which 429s page loads and fails tests spuriously.
+  RATE_LIMIT_MAX: "3000"
+  # The preview SPA (no VITE_API_URL baked) calls http://localhost:5000/api
+  # from origin http://localhost:4173 — without this the default whitelist
+  # (5173 only) 403s every browser preflight and sinks the whole suite.
+  CORS_ORIGINS: http://localhost:5173,http://localhost:4173
+
+jobs:
+  e2e:
+    name: Playwright full-stack
+    runs-on: ubuntu-latest
+
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval \"db.adminCommand('ping').ok\""
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            Backend/package-lock.json
+            frontend/it-help-desk/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: Backend
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: frontend/it-help-desk
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: frontend/it-help-desk
+        run: npx playwright install --with-deps chromium
+
+      - name: Run full-stack E2E suite
+        working-directory: frontend/it-help-desk
+        run: npm run test:e2e:full
+
+      - name: Upload Playwright report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/it-help-desk/playwright-report/
+          retention-days: 7

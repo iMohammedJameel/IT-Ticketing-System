@@ -1,0 +1,212 @@
+/*! Jameel IT — Help Desk & Ticketing Platform · © 2026 Mohammed Jameel
+ * https://imohammedjameel.github.io/ · MIT License · Signature: JMLIT-4FC9A6FEFD
+ * Attribution notice — keep intact when copying/modifying (see LICENSE + NOTICE) */
+.header {
+  background: var(--bg-card);
+  border-radius: var(--radius);
+  padding: 1rem 1.5rem;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.header span { color: var(--text-dark); font-weight: 700; }
+.header i { color: var(--primary); }
+
+[data-theme="dark"] .header span,
+[data-theme="dark"] .header i {
+  color: #ffffff !important;
+}
+
+.countBadge {
+  background: rgba(156, 158, 232, 0.15);
+  color: var(--primary);
+  font-weight: 700;
+  border-radius: 12px;
+  padding: 3px 10px;
+  font-size: 0.82rem;
+}
+
+[data-theme="dark"] .countBadge {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff !important;
+}
+
+.card {
+  background: var(--bg-card);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.card table {
+  min-width: 750px;
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 0.85rem;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+/* QA-ux: wrapper so the presence dot can sit ON the avatar's corner —
+   a floating inline dot after the name read as a stray glyph. */
+.avatarWrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.avatarWrap .avatar {
+  display: flex;
+}
+
+/* the corner dot: 12px, ring in the card's bg color so it "cutouts"
+   cleanly from the avatar circle in both themes. */
+.presence-dot-abs {
+  position: absolute;
+  bottom: -2px;
+  inset-inline-end: -2px;
+  width: 12px;
+  height: 12px;
+  border-width: 2.5px;
+  border-color: var(--bg-card);
+  background: transparent;
+}
+
+.presence-dot-abs.online {
+  background: #22c55e;
+}
+
+/* name block: single line, ellipsis — names wrapped to 2 lines before. */
+.nameBlock {
+  min-width: 0;
+  max-width: 11rem;
+  line-height: 1.15;
+}
+
+.nameLine {
+  display: block;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* QA-ux: dates/email in table cells must stay on ONE line — they wrapped
+   ("٧ ديسمبر" / "٢٠٢٦") making every row two lines taller. */
+.nowrapCell {
+  white-space: nowrap;
+}
+
+/* QA-visual (v3 sweep, mobile cards): emails hard-cut at the card edge with
+   no ellipsis and no gutter. As a flex child of the card cell the span now
+   shrinks (min-width:0) and ellipsizes; dir="ltr" keeps the ellipsis on the
+   domain end and the hover title carries the full address. */
+.emailRun {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+
+/* one-line role cell — the select + team input sit side by side */
+.roleCell {
+  min-width: 0;
+}
+
+/* QA-responsive (768–1600): verified + joined columns hidden in this range
+   so the table fits its card without clipping the actions column (same
+   pattern as the tickets table). ≥1600 desktops show everything. */
+@media (min-width: 768px) and (max-width: 1599.98px) {
+  .colHideMd {
+    display: none;
+  }
+}
+
+.teamChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.roleBadge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.roleAdmin {
+  background: rgba(74, 78, 140, 0.15);
+  color: var(--primary);
+}
+
+.roleUser {
+  background: var(--bg-input);
+  color: var(--text-secondary);
+}
+
+.statusBadge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+/* QA-uiux (WCAG 1.4.3): status text now uses the theme-aware -ink shades
+   (4.7:1 light / 7:1 dark on the 15% tints) instead of the vivid
+   --success/--danger bases that measured 2.5–3.3:1. */
+.statusActive {
+  background: rgba(34, 197, 94, 0.15);
+  color: var(--success-ink);
+}
+
+.statusSuspended {
+  background: rgba(231, 76, 60, 0.15);
+  color: var(--danger-ink);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Add-User modal inline validation error (fix-5, item F13) — same pattern
+   as the auth forms' errorMsg, but theme-aware via app variables. */
+.addFormError {
+  color: var(--danger);
+  font-size: 0.82rem;
+  margin: 0 0 0.75rem;
+  padding: 8px 12px;
+  background: rgba(231, 76, 60, 0.08);
+  border: 1px solid rgba(231, 76, 60, 0.25);
+  border-radius: 8px;
+}
