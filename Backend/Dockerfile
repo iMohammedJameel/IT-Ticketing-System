@@ -1,12 +1,12 @@
 # Backend image — multi-stage build keeps the final image small.
 # © 2026 Mohammed Jameel — https://imohammedjameel.github.io/ (MIT, see LICENSE)
 # Attribution labels below show up in `docker inspect` on the built image.
-FROM node:20-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
-FROM node:20-alpine AS runtime
+FROM node:26-alpine AS runtime
 # OCI image labels — author attribution visible via docker inspect
 LABEL org.opencontainers.image.title="Jameel IT Help Desk — Backend API"
 LABEL org.opencontainers.image.authors="Mohammed Jameel <https://imohammedjameel.github.io/>"
@@ -14,8 +14,8 @@ LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.vendor="Mohammed Jameel"
 WORKDIR /app
 ENV NODE_ENV=production
-# Install tini for proper PID 1 signal handling (graceful shutdown works)
-RUN apk add --no-cache tini
+# Upgrade Alpine packages + install tini for proper PID 1 signal handling
+RUN apk update && apk upgrade --no-cache && apk add --no-cache tini
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # Create uploads directory with correct ownership

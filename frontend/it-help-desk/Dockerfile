@@ -3,7 +3,7 @@
 # Attribution labels on the runtime stage show up in `docker inspect`.
 # Stage 1: build the static bundle with Vite.
 # Stage 2: serve it with nginx.
-FROM node:20-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --no-audit --no-fund
@@ -16,12 +16,13 @@ ENV VITE_API_URL=${VITE_API_URL}
 ENV VITE_WS_URL=${VITE_WS_URL}
 RUN npm run build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 # OCI image labels — author attribution visible via docker inspect
 LABEL org.opencontainers.image.title="Jameel IT Help Desk — Frontend"
 LABEL org.opencontainers.image.authors="Mohammed Jameel <https://imohammedjameel.github.io/>"
 LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.vendor="Mohammed Jameel"
+RUN apk update && apk upgrade --no-cache
 # Replace default config with our SPA-aware one
 COPY deploy/nginx/frontend.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
