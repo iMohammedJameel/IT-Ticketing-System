@@ -3,7 +3,7 @@
 # Attribution labels on the runtime stage show up in `docker inspect`.
 # Stage 1: build the static bundle with Vite.
 # Stage 2: serve it with nginx.
-FROM node:20-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --no-audit --no-fund
