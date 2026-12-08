@@ -16,7 +16,7 @@ ENV VITE_API_URL=${VITE_API_URL}
 ENV VITE_WS_URL=${VITE_WS_URL}
 RUN npm run build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 # OCI image labels — author attribution visible via docker inspect
 LABEL org.opencontainers.image.title="Jameel IT Help Desk — Frontend"
 LABEL org.opencontainers.image.authors="Mohammed Jameel <https://imohammedjameel.github.io/>"
