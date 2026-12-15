@@ -62,7 +62,7 @@ jobs:
           kind load docker-image ${{ env.FRONTEND_IMAGE }} --name itds-ci
 
       - name: Install Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v5
         with:
           version: v3.16.2
 
